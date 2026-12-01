@@ -464,4 +464,55 @@ check(editor.view.string == "◦ One\n◦ Two", "Tab indents selected list items
 listUndo.undo(); check(editor.view.string == "• One\n• Two", "list indent undoes as one edit")
 listUndo.redo(); check(editor.view.string == "◦ One\n◦ Two", "list indent redoes")
 listUndo.groupsByEvent = true
+// Timestamp provenance follows actual native undo/redo, including grouped typing.
+do {
+    let original = NSAttributedString(string: "Coffee ¥128\nCoffee ¥128", attributes: bodyAttributes())
+    let dates = [Date(timeIntervalSince1970: 100), Date(timeIntervalSince1970: 200)]
+    let records = zip(fingerprints(original), dates).map { LineRecord(fingerprint: $0.0, modified: $0.1) }
+    editor.load(original, lines: records)
+    let undo = editor.view.undoManager!
+    undo.groupsByEvent = false
+    editor.view.setSelectedRange(NSRange(location: 3, length: 0))
+    undo.beginUndoGrouping(); fast("xy"); undo.endUndoGrouping()
+    let editedRecords = editor.view.records
+    check(editedRecords[0].modified > dates[0] && editedRecords[1] == records[1], "typing updates only the edited occurrence of duplicate lines")
+    undo.undo()
+    check(editor.view.string == original.string && editor.view.records == records, "grouped native undo restores original line timestamps")
+    undo.redo()
+    check(editor.view.records == editedRecords, "redo restores edit timestamps rather than current time")
+    undo.undo()
+    let note = try store.create()
+    try store.update(id: note, text: editor.view.attributedString(), lines: editor.view.records, date: Date())
+    let reopened = try NoteStore(root: root)
+    check(reopened.notes.first(where: { $0.id == note })!.lines == records, "restored timestamps survive saving and reopening")
+    undo.beginUndoGrouping(); fast("z"); undo.endUndoGrouping()
+    check(!undo.canRedo && editor.view.records[0].modified > dates[0], "new edit after undo creates a new timestamp branch")
+    undo.undo(); check(editor.view.records == records, "undo on new branch restores original timestamps")
+    editor.view.setSelectedRange(NSRange(location: 0, length: 5))
+    undo.beginUndoGrouping(); editor.applyColor(TextColorChoice(index: 4, background: true)); undo.endUndoGrouping()
+    undo.undo(); check(editor.view.records == records, "undo formatting restores original timestamps")
+    editor.view.setSelectedRange(NSRange(location: 0, length: 0))
+    undo.beginUndoGrouping(); editor.view.insertNewline(nil); undo.endUndoGrouping()
+    undo.undo(); check(editor.view.records == records, "undo line split restores timestamps and line identities")
+    undo.groupsByEvent = true
+    editor.load(original, lines: records)
+    check(!editor.view.undoManager!.canUndo && editor.view.records == records, "loading a note resets timestamp history with native undo history")
+}
+do {
+    let doc = NSAttributedString(string: "Same\nSame\nSame\n", attributes: bodyAttributes())
+    let records = fingerprints(doc).enumerated().map { LineRecord(fingerprint: $0.element, modified: Date(timeIntervalSince1970: Double($0.offset+1))) }
+    editor.load(doc, lines: records)
+    let undo = editor.view.undoManager!; undo.groupsByEvent = false
+    editor.view.setSelectedRange(NSRange(location: 6, length: 0))
+    undo.beginUndoGrouping(); fast("x"); editor.view.deleteBackward(nil); fast("y"); undo.endUndoGrouping()
+    let edited = editor.view.records
+    check(edited[0] == records[0] && edited[2] == records[2], "identical fingerprint rows keep distinct timestamps")
+    undo.undo(); check(editor.view.records == records, "undo group with recurring content restores its original timestamp state")
+    undo.redo(); check(editor.view.records == edited, "redo recurring-content group restores final timestamps")
+    for _ in 0..<3 {
+        undo.undo(); check(editor.view.records == records, "repeated undo restores exact original timestamps")
+        undo.redo(); check(editor.view.records == edited, "repeated redo restores exact edited timestamps")
+    }
+    undo.groupsByEvent = true
+}
 print("ALL TESTS PASSED")

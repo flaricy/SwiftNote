@@ -363,6 +363,7 @@ final class EditorController: NSObject, NSTextViewDelegate {
         view.textStorage?.setAttributedString(displayed)
         let loadedHashes = fingerprints(view.attributedString())
         view.records = lines.count == loadedHashes.count ? zip(lines, loadedHashes).map { LineRecord(fingerprint: $0.1, modified: $0.0.modified) } : lines
+        view.records = reconcile(view.records, loadedHashes, now: Date())
         view.recordRanges = paragraphRanges(text.string)
         view.typingAttributes = bodyAttributes(size: defaultSize, family: defaultFamily)
         view.undoManager?.removeAllActions(); view.setSelectedRange(NSRange(location: 0, length: 0)); view.scrollRangeToVisible(NSRange(location: 0, length: 0))
@@ -385,7 +386,27 @@ final class EditorController: NSObject, NSTextViewDelegate {
         pendingHeading = nil
         guard !updating else { return }
         renderInlineMarkdown()
+        // Time is part of the same native undo group as the text. Never infer
+        // provenance from matching content: a group can revisit identical text.
+        if view.undoManager?.isUndoing != true && view.undoManager?.isRedoing != true {
+            let previous = view.records
+            let next = reconcile(previous, fingerprints(view.attributedString()), now: Date())
+            if next != previous {
+                view.undoManager?.registerUndo(withTarget: self) { $0.restoreLineRecords(previous) }
+                view.records = next
+            }
+        }
+        view.recordRanges = paragraphRanges(view.string)
+        view.timeOverlay.needsDisplay = true
         updateCommandPalette()
+        didEdit?()
+    }
+    private func restoreLineRecords(_ records: [LineRecord]) {
+        let inverse = view.records
+        view.undoManager?.registerUndo(withTarget: self) { $0.restoreLineRecords(inverse) }
+        view.records = records
+        view.recordRanges = paragraphRanges(view.string)
+        view.timeOverlay.needsDisplay = true
         didEdit?()
     }
     func replace(_ range: NSRange, with value: NSAttributedString, caret: Int? = nil) {

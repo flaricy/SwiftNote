@@ -261,7 +261,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
     func edited() {
         guard selectedID != nil else { return }
-        let now = Date(); editor.view.records = reconcile(editor.view.records, fingerprints(editor.view.attributedString()), now: now)
         editor.view.recordRanges = paragraphRanges(editor.view.string); editor.view.needsDisplay = true
         dirty = true; saving?.cancel()
         let task = DispatchWorkItem { [weak self] in guard self?.editor.formulaDraft == nil else { return }; _ = self?.flush() }; saving = task
