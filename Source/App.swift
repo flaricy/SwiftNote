@@ -96,7 +96,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let format = NSMenu(title: L("格式")); let formatItem = NSMenuItem(title: L("格式"), action: nil, keyEquivalent: ""); formatItem.submenu = format; main.addItem(formatItem)
         add(format, L("粗体"), #selector(bold), "b"); add(format, L("斜体"), #selector(italic), "i"); add(format, L("下划线"), #selector(underline), "u"); add(format, L("切换待办状态"), #selector(toggleChecklist), "")
         add(format, L("文字颜色与高亮"), #selector(showTextColors), "")
-        let repeatColor = NSMenuItem(title: L("重复上次颜色"), action: #selector(repeatTextColor), keyEquivalent: "H")
+        let repeatColor = NSMenuItem(title: L("切换上次颜色"), action: #selector(repeatTextColor), keyEquivalent: "H")
         repeatColor.keyEquivalentModifierMask = [.command, .shift]; repeatColor.target = self; format.addItem(repeatColor)
         for i in 0...4 { let item = NSMenuItem(title: i == 0 ? L("正文") : L("标题") + " \(i)", action: #selector(headingMenu(_:)), keyEquivalent: "\(i)"); item.keyEquivalentModifierMask = [.command, .option]; item.tag = i; item.target = self; format.addItem(item) }
         let display = NSMenu(title: L("显示")); let displayItem = NSMenuItem(title: L("显示"), action: nil, keyEquivalent: ""); displayItem.submenu = display; main.addItem(displayItem)

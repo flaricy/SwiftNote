@@ -60,4 +60,8 @@ Choose **SwiftNote → Settings… (⌘,) → Language** to switch between Engli
 
 Select text and use the A color button in the floating toolbar, or open Aa → Color. Text and background each offer a default option and nine colors; reset them independently.
 
-⌘⇧H repeats the last text or highlight color (yellow highlight on first use). Without a selection, it colors the current paragraph; in an empty paragraph, it sets the color for subsequent typing. Note colors and your last choice are retained across restarts.
+⌘⇧H (also Ctrl⇧H) toggles the last text or highlight color: apply, remove, then restore. The initial choice is yellow highlight. Without a selection, it colors the current paragraph; in an empty paragraph, it sets the color for subsequent typing. Note colors and your last choice are retained across restarts.
+
+## Nested lists
+
+Press Tab in a list to indent one level and Shift+Tab to outdent. Return continues the current level; Return on an empty child or Backspace at its content start outdents one level. Return on an empty top-level item exits the list. Selected list items can be indented together and undone in one step.

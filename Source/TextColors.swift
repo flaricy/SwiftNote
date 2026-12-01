@@ -79,7 +79,7 @@ extension EditorController {
                 root.addSubview(swatch)
             }
         }
-        let hint = NSTextField(labelWithString: L("重复上次颜色") + "  ⌘⇧H")
+        let hint = NSTextField(labelWithString: L("切换上次颜色") + "  ⌘⇧H")
         hint.font = .systemFont(ofSize: 10); hint.textColor = .secondaryLabelColor
         hint.frame = NSRect(x: 16, y: 10, width: 220, height: 16); root.addSubview(hint)
         let controller = NSViewController(); controller.view = root
@@ -111,5 +111,18 @@ extension EditorController {
         view.typingAttributes = typing
         updateSelectionTools()
     }
-    @objc func repeatLastColor() { applyColor(TextColorChoice.last, remember: false) }
+    @objc func repeatLastColor() {
+        guard MainActor.assumeIsolated({ finishFormulaEditing(cancel: false) }), !view.hasMarkedText() else { return }
+        let last = TextColorChoice.last
+        let selection = view.selectedRange()
+        let range = selection.length > 0 ? selection : (view.string as NSString).paragraphRange(for: selection)
+        var matches = colorsMatch(view.typingAttributes[last.key] as? NSColor, last.color)
+        if range.length > 0 {
+            matches = true
+            view.textStorage?.enumerateAttribute(last.key, in: range) { value, _, stop in
+                if !self.colorsMatch(value as? NSColor, last.color) { matches = false; stop.pointee = true }
+            }
+        }
+        applyColor(matches && last.index != 0 ? TextColorChoice(index: 0, background: last.background) : last, remember: false)
+    }
 }

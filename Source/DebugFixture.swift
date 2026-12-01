@@ -89,6 +89,33 @@ extension AppController {
                 editor.showColors()
                 try? String(editor.colorPopover.contentViewController!.view.window!.windowNumber).write(toFile: path+"/palette-window-id", atomically: true, encoding: .utf8)
             }
+            if mode.hasPrefix("list-toggle") {
+                editor.load(NSAttributedString(string: "Weekend plans\n\n• Pick up coffee\n• Try the new roast and compare the flavor with the coffee we bought last month", attributes: bodyAttributes()), lines: [])
+                editor.view.setSelectedRange(NSRange(location: editor.view.string.utf16.count, length: 0)); editor.view.insertTab(nil)
+                editor.view.insertNewline(nil); editor.view.insertText("Compare tasting notes", replacementRange: editor.view.selectedRange()); editor.view.insertTab(nil)
+                editor.view.insertNewline(nil); editor.view.insertNewline(nil)
+                editor.view.insertText("Order next week", replacementRange: editor.view.selectedRange())
+                editor.view.insertNewline(nil); editor.view.insertNewline(nil)
+                editor.view.insertText("Book the train tickets", replacementRange: editor.view.selectedRange())
+                let range = (editor.view.string as NSString).range(of: "train tickets")
+                editor.view.setSelectedRange(range)
+                TextColorChoice.last = TextColorChoice(index: 4, background: true)
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "H", charactersIgnoringModifiers: "H", isARepeat: false, keyCode: 4)!
+                var results: [Bool] = []
+                for _ in 0..<3 {
+                    _ = NSApp.mainMenu!.performKeyEquivalent(with: event)
+                    results.append(editor.view.textStorage!.attribute(.backgroundColor, at: range.location, effectiveRange: nil) != nil)
+                }
+                let control = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .shift], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "H", charactersIgnoringModifiers: "H", isARepeat: false, keyCode: 4)!
+                editor.view.keyDown(with: control)
+                results.append(editor.view.textStorage!.attribute(.backgroundColor, at: range.location, effectiveRange: nil) != nil)
+                try? "toggleResults=\(results)".write(toFile: path+"/toggle-results", atomically: true, encoding: .utf8)
+                editor.repeatLastColor(); editor.view.setSelectedRange(NSRange(location: editor.view.string.utf16.count, length: 0))
+                if mode.contains("narrow") { window.setContentSize(NSSize(width: 740, height: 620)); split.setPosition(205, ofDividerAt: 0) }
+                if mode.contains("dark") { NSApp.appearance = NSAppearance(named: .darkAqua) }
+                window.contentView?.layoutSubtreeIfNeeded(); editor.view.resizeContainer()
+                editor.view.scrollRangeToVisible(NSRange(location: 0, length: 0))
+            }
             if mode == "alignment" {
                 editor.load(NSAttributedString(string: "你好 /math-inline", attributes: bodyAttributes(size: 12)), lines: [])
                 editFormula(block: false, range: NSRange(location: 3, length: 12))

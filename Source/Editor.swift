@@ -24,6 +24,7 @@ final class NoteTextView: NSTextView, NSViewToolTipOwner {
     var onPastePlainText: ((String) -> Bool)?
     var onInsert: ((String, NSRange) -> Bool)?
     var onDeleteAtStart: (() -> Bool)?
+    var onRepeatColor: (() -> Void)?
     var onTableTab: ((Bool) -> Bool)?
     var onCommandKey: ((UInt16) -> Bool)?
     var onChecklist: ((Int) -> Void)?
@@ -42,6 +43,7 @@ final class NoteTextView: NSTextView, NSViewToolTipOwner {
     @objc func removeRow() { onTableEdit?(true) }
 
     override func keyDown(with event: NSEvent) {
+        if !hasMarkedText(), event.charactersIgnoringModifiers?.lowercased() == "h", event.modifierFlags.intersection([.control, .shift, .command, .option]) == [.control, .shift] { onRepeatColor?(); return }
         if !hasMarkedText(), onCommandKey?(event.keyCode) == true { return }
         super.keyDown(with: event)
     }
@@ -84,11 +86,16 @@ final class NoteTextView: NSTextView, NSViewToolTipOwner {
     let shortDate: DateFormatter = { let f = DateFormatter(); f.dateFormat = "MM-dd HH:mm"; return f }()
     override var acceptsFirstResponder: Bool { true }
     override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); resizeContainer() }
+    override func layout() {
+        super.layout()
+        let width = max(100, min(bounds.width, enclosingScrollView?.contentSize.width ?? bounds.width)-textContainerInset.width*2)
+        if textContainer?.containerSize.width != width { resizeContainer() }
+    }
     func resizeContainer() {
         timeOverlay.needsDisplay = true
         defer { onFormulaLayout?() }
         textContainer?.widthTracksTextView = false
-        let available = max(100, bounds.width - textContainerInset.width*2)
+        let available = max(100, min(bounds.width, enclosingScrollView?.contentSize.width ?? bounds.width) - textContainerInset.width*2)
         textContainer?.containerSize = NSSize(width: available, height: .greatestFiniteMagnitude)
         textStorage?.enumerateAttribute(.attachment, in: NSRange(location: 0, length: textStorage?.length ?? 0)) { value, range, _ in
             guard let attachment = value as? NSTextAttachment else { return }
@@ -344,7 +351,8 @@ final class EditorController: NSObject, NSTextViewDelegate {
         view.onCommandKey = { [weak self] key in self?.commandKey(key) ?? false }
         view.onInsert = { [weak self] text, range in self?.handleInsertion(text, at: range) ?? false }
         view.onDeleteAtStart = { [weak self] in self?.backspaceBlock() ?? false }
-        view.onTableTab = { [weak self] backwards in self?.navigateTable(backwards: backwards) ?? false }
+        view.onRepeatColor = { [weak self] in self?.repeatLastColor() }
+        view.onTableTab = { [weak self] backwards in (self?.navigateTable(backwards: backwards) == true || self?.indentList(outdent: backwards) == true) }
     }
     func load(_ text: NSAttributedString, lines: [LineRecord]) {
         colorPopover.performClose(nil)
@@ -625,16 +633,19 @@ final class EditorController: NSObject, NSTextViewDelegate {
                 view.typingAttributes = body
                 return true
             }
-            let numberPrefix = prefix.range(of: "^[0-9]+\\. ", options: .regularExpression).map { String(prefix[$0]) }
-            let marker = ["• ", "☐ ", "☑ "].first(where: { prefix.hasPrefix($0) }) ?? numberPrefix
-            if let marker {
+            if let marker = listMarker(prefix) {
                 if prefix == marker {
+                    if listDepth(style) > 0 { _ = indentList(outdent: true); return true }
                     replace(NSRange(location: paragraph.location, length: prefix.utf16.count), with: NSAttributedString(string: "", attributes: bodyAttributes(size: defaultSize, family: defaultFamily)))
+                    view.typingAttributes = bodyAttributes(size: defaultSize, family: defaultFamily)
                 } else {
-                    let next = numberPrefix.flatMap { Int($0.dropLast(2)) }.map { "\($0+1). " } ?? (marker == "• " ? "• " : "☐ ")
-                    replace(range, with: NSAttributedString(string: "\n"+next, attributes: bodyAttributes(size: defaultSize, family: defaultFamily)))
+                    var attrs = view.typingAttributes
+                    if let style { attrs[.paragraphStyle] = style }
+                    let number = Int(marker.dropLast(2))
+                    let next = number.map { "\($0+1). " } ?? (["☐ ", "☑ "].contains(marker) ? "☐ " : marker)
+                    replace(range, with: NSAttributedString(string: "\n"+next, attributes: attrs))
+                    view.typingAttributes = attrs
                 }
-                view.typingAttributes = bodyAttributes(size: defaultSize, family: defaultFamily)
                 return true
             }
             if (style?.headerLevel ?? 0) > 0 || (style?.headIndent ?? 0) > 0 {
@@ -658,13 +669,55 @@ final class EditorController: NSObject, NSTextViewDelegate {
         let selection = view.selectedRange(); guard selection.length == 0 else { return false }
         let s = view.string as NSString; let paragraph = s.paragraphRange(for: selection)
         let prefix = s.substring(with: NSRange(location: paragraph.location, length: selection.location-paragraph.location))
-        if ["• ", "☐ ", "☑ "].contains(prefix) || prefix.range(of: "^[0-9]+\\. $", options: .regularExpression) != nil {
+        if listMarker(prefix) == prefix {
+            if listDepth(view.textStorage?.attribute(.paragraphStyle, at: paragraph.location, effectiveRange: nil) as? NSParagraphStyle) > 0 { return indentList(outdent: true) }
             replace(NSRange(location: paragraph.location, length: prefix.utf16.count), with: NSAttributedString(string: "", attributes: bodyAttributes(size: defaultSize, family: defaultFamily)))
             view.typingAttributes = bodyAttributes(size: defaultSize, family: defaultFamily); return true
         }
         let style = view.typingAttributes[.paragraphStyle] as? NSParagraphStyle
         if prefix.isEmpty, ((style?.headerLevel ?? 0)>0 || (style?.headIndent ?? 0)>0), style?.textBlocks.isEmpty != false { applyParagraph(level: 0); return true }
         return false
+    }
+    func listMarker(_ text: String) -> String? {
+        ["• ", "◦ ", "▪ ", "☐ ", "☑ "].first(where: { text.hasPrefix($0) }) ?? text.range(of: "^[0-9]+\\. ", options: .regularExpression).map { String(text[$0]) }
+    }
+    func listDepth(_ style: NSParagraphStyle?) -> Int { max(0, Int(((style?.firstLineHeadIndent ?? 0)/24).rounded())) }
+    func indentList(outdent: Bool) -> Bool {
+        guard !view.hasMarkedText(), let storage = view.textStorage else { return false }
+        let previousTyping = view.typingAttributes
+        let selected = view.selectedRange()
+        let text = storage.string as NSString
+        let selection = NSRange(location: selected.location, length: selected.length > 0 ? selected.length-1 : 0)
+        let whole = text.paragraphRange(for: selection)
+        let paragraphs = paragraphRanges(text.substring(with: whole)).map { NSRange(location: $0.location+whole.location, length: $0.length) }.filter { $0.length > 0 }
+        guard !paragraphs.isEmpty, paragraphs.allSatisfy({ listMarker(text.substring(with: $0)) != nil && (storage.attribute(.paragraphStyle, at: $0.location, effectiveRange: nil) as? NSParagraphStyle)?.textBlocks.isEmpty != false }) else { return false }
+        let value = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: whole))
+        for paragraph in paragraphs {
+            let local = NSRange(location: paragraph.location-whole.location, length: paragraph.length)
+            let style = (storage.attribute(.paragraphStyle, at: paragraph.location, effectiveRange: nil) as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+            let depth = min(8, max(0, listDepth(style)+(outdent ? -1 : 1)))
+            style.firstLineHeadIndent = CGFloat(depth)*24
+            let marker = listMarker(text.substring(with: paragraph))!
+            let size = (storage.attribute(.font, at: min(paragraph.location+marker.utf16.count, NSMaxRange(paragraph)-1), effectiveRange: nil) as? NSFont)?.pointSize ?? defaultSize
+            let markerFont = NSFont.systemFont(ofSize: size)
+            let displayMarker = ["• ", "◦ ", "▪ "].contains(marker) ? ["• ", "◦ ", "▪ "][depth % 3] : marker
+            style.headIndent = style.firstLineHeadIndent + (displayMarker as NSString).size(withAttributes: [.font: markerFont]).width
+            style.tabStops = []
+            value.addAttribute(.paragraphStyle, value: style, range: local)
+            if ["• ", "◦ ", "▪ "].contains(marker) {
+                let markerRange = NSRange(location: local.location, length: 1)
+                value.replaceCharacters(in: markerRange, with: ["•", "◦", "▪"][depth % 3])
+                value.addAttribute(.font, value: markerFont, range: markerRange)
+            }
+        }
+        replace(whole, with: value)
+        view.setSelectedRange(selected)
+        if storage.length > 0 {
+            var attrs = previousTyping
+            attrs[.paragraphStyle] = storage.attribute(.paragraphStyle, at: min(selected.location, storage.length-1), effectiveRange: nil)
+            attrs.removeValue(forKey: .attachment); view.typingAttributes = attrs
+        }
+        return true
     }
     func navigateTable(backwards: Bool) -> Bool {
         let s = view.string as NSString; let at = view.selectedRange().location
